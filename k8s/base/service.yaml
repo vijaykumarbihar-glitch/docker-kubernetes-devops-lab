@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: devops-lab-api
+  labels:
+    app: devops-lab-api
+spec:
+  type: ClusterIP
+  selector:
+    app: devops-lab-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
