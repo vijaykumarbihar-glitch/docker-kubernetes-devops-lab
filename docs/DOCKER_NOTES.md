@@ -1,53 +1,101 @@
-# Docker Complete DevOps Notes
+# Docker Complete Notes — Basic to Advanced
 
-## 1. Core Concepts
-- **Image**: Immutable layered template built from a `Dockerfile`.
-- **Container**: Running instance of an image with isolated PID, network, mount & UTS namespaces + cgroups limits.
-- **Layer Caching**: Order `Dockerfile` instructions from least-frequently changed (OS packages, dependencies) to most-frequently changed (app source code).
-- **CMD vs ENTRYPOINT**: `ENTRYPOINT` sets the main executable; `CMD` provides default arguments that can be overridden at `docker run`.
-- **ADD vs COPY**: Prefer `COPY` (explicit & predictable). Use `ADD` only when intentionally extracting local tarballs.
+> Complete DevOps reference covering **Architecture & Fundamentals**, **Dockerfiles & Compose**, **Storage & Networking**, **Multi-Stage Hardening**, **BuildKit**, and **Production Troubleshooting & Interview Q&A**.
 
-## 2. Networking & Storage
-| Type | Use Case |
-| :--- | :--- |
-| **Bridge (default / user-defined)** | Containers on same host; user-defined bridges provide automatic DNS name resolution |
-| **Host** | Shares host network stack (high perf, low isolation — avoid unless required) |
-| **None** | Complete network isolation |
-| **Bind Mount** | Maps host directory directly into container (dev) |
-| **Named Volume** | Docker-managed persistent data (preferred for stateful containers) |
-| **tmpfs** | In-memory only (sensitive temporary files, read-only root FS) |
+---
 
-## 3. Production Security Hardening Checklist
-- Use **multi-stage builds** + slim / distroless base images
-- Run as a **non-root `USER`**
-- Set `read_only: true` root filesystem where possible
-- Drop unnecessary Linux capabilities (`cap_drop: [ALL]`)
-- Enable `no-new-privileges:true`
-- Never bake secrets into images or `ENV` instructions (scan with **TruffleHog** / **Trivy**)
-- Pin image tags/digests instead of `:latest`
+## 🟢 Level 1: BASIC (Architecture & Core Commands)
 
-## 4. Essential Cheat Sheet
+### 1.1 How Docker Works Under the Hood
+- **Docker Client (`docker`)**: CLI sending REST commands to the daemon.
+- **Docker Daemon (`dockerd`)**: Builds images, manages networks/volumes & delegates execution.
+- **`containerd` + `runc`**: Actually creates isolated Linux processes using:
+  - **Namespaces**: Isolate PID, Network (`net`), Mount (`mnt`), Hostname (`uts`), Users (`user`).
+  - **Cgroups (Control Groups)**: Limit CPU, Memory, I/O, and PIDs per container.
+
+### 1.2 Lifecycle Commands
 ```bash
-# Build & Inspect
-docker build -t myapp:1.0 .
-docker images
-docker history myapp:1.0
-
-# Run & Debug
-docker run -d --name api -p 8080:8080 --read-only myapp:1.0
+docker version && docker info
+docker pull nginx:1.27-alpine
+docker run -d --name web -p 8080:80 nginx:1.27-alpine
 docker ps -a
-docker logs -f --tail 100 api
-docker exec -it api sh
-docker inspect api
-docker stats
-
-# Cleanup
-docker system df
-docker system prune -af --volumes
+docker logs -f --tail 100 web
+docker exec -it web sh
+docker pause web / docker unpause web
+docker stop web && docker rm web
 ```
 
-## 5. Common Interview Questions
-1. **Image vs Container?** Image is read-only layered blueprint; container adds a thin writable layer + runtime isolation.
-2. **How do you reduce Docker image size?** Multi-stage builds, alpine/slim/distroless base, `.dockerignore`, combine `RUN` cleanup in one layer.
-3. **Why shouldn't containers run as root?** A container breakout would grant root privileges on the host node.
-4. **Difference between `docker stop` and `docker kill`?** `stop` sends `SIGTERM` (graceful shutdown, then `SIGKILL` after timeout); `kill` sends `SIGKILL` immediately.
+### 1.3 `CMD` vs `ENTRYPOINT` & `COPY` vs `ADD`
+- **`ENTRYPOINT`**: Fixed executable (e.g., `["python", "server.py"]`).
+- **`CMD`**: Default arguments (easily overridden at `docker run`).
+- **`COPY` vs `ADD`**: Always prefer **`COPY`**; use `ADD` only to auto-extract local tar archives.
+- **Exec form vs Shell form**: Prefer **exec form** (`["python", "app.py"]`) so PID 1 receives `SIGTERM` directly for graceful shutdown!
+
+---
+
+## 🟡 Level 2: INTERMEDIATE (Caching, Networking, Volumes & Compose)
+
+### 2.1 Optimizing Layers & `.dockerignore`
+```dockerfile
+# Order instructions from least-changed → most-changed!
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+```
+Always create `.dockerignore` excluding `.git`, `.env`, `*.tfstate`, `*.pem`, `node_modules`, `__pycache__`.
+
+### 2.2 Networks & Storage
+| Feature | Option | Best Use Case |
+| :--- | :--- | :--- |
+| Network | User-defined `bridge` | Automatic container DNS discovery (`http://api:8080`) |
+| Network | `host` | Low-latency host-level tools (reduces isolation) |
+| Network | `none` | Air-gapped / no network |
+| Storage | Named Volume | Persistent DB / stateful app data |
+| Storage | Bind Mount | Local dev live code reload |
+| Storage | `tmpfs` | Sensitive temp files / writable dir on read-only FS |
+
+### 2.3 Docker Compose Essentials
+```bash
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api
+docker compose exec api sh
+docker compose down -v   # WARNING: -v deletes named volumes!
+```
+
+---
+
+## 🔴 Level 3: ADVANCED (Security Hardening, CI/CD & Debugging)
+
+### 3.1 Production Container Hardening Checklist
+- **Multi-stage build**: Separate build tools/compilers from runtime stage (cuts image size 60–90%).
+- **Minimal / Distroless base**: Fewer packages = fewer CVEs.
+- **Non-root `USER`**: Run as unprivileged UID (`useradd -r appuser`).
+- **Read-only root FS**: `read_only: true` (+ `tmpfs: [/tmp]` if needed).
+- **Drop capabilities**: `cap_drop: ["ALL"]` + `no-new-privileges:true`.
+- **Resource limits**: Always bound CPU/memory so one runaway container doesn't starve the host.
+- **Scan & Sign**: Scan with **Trivy** (`CRITICAL,HIGH`), detect leaked secrets with **TruffleHog**, pin digests/versions (never `:latest` in Prod!).
+- **BuildKit secret mounts**: Never pass secrets as `ARG`/`ENV` (they leak in `docker history`!). Use `RUN --mount=type=secret,id=mysecret ...`.
+
+### 3.2 Advanced Troubleshooting Playbook
+| Exit Code / Symptom | Meaning | Fix |
+| :--- | :--- | :--- |
+| **Exit 0** | Process finished cleanly | Check if app runs in foreground (not daemonized!) |
+| **Exit 1** | App runtime error | Inspect `docker logs` |
+| **Exit 125/126/127** | Docker/permission/command not found | Fix entrypoint path or `+x` bit |
+| **Exit 137** | **SIGKILL / OOMKilled** | Check memory limit or leak (`docker inspect`) |
+| **Exit 143** | **SIGTERM** (graceful stop) | Normal stop or K8s eviction |
+
+```bash
+docker inspect <c> --format '{{.State.OOMKilled}} | Exit={{.State.ExitCode}}'
+docker history --no-trunc myapp:1.0
+docker stats
+docker system df
+```
+
+### 3.3 Top Interview Q&A
+1. **Why is PID 1 special inside a container?** Linux doesn't apply default signal handlers to PID 1. Using exec form or `tini` ensures `SIGTERM` triggers graceful shutdown instead of hanging until `SIGKILL`.
+2. **How do you slim a 1.2 GB image to 120 MB?** Multi-stage builds, `slim`/`alpine`/distroless base, `.dockerignore`, clean package caches in the same `RUN` layer (`&& rm -rf /var/lib/apt/lists/*`).
+3. **Why never use `ARG` or `ENV` for secrets during build?** Both remain permanently embedded in image layer metadata and `docker history`.
