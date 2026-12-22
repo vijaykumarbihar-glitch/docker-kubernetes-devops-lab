@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-lab-prod
+  labels:
+    env: prod
+    managed-by: kustomize
